@@ -1,0 +1,73 @@
+name: Compilar MarauderApp APK Final
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: beevelop/cordova:latest
+
+    steps:
+      - name: 🛠️ Preparar e Corrigir
+        run: |
+          cordova create MarauderApp com.exemplo.marauderapp MarauderApp
+          cd MarauderApp
+          cordova platform add android@13.0.0
+          cordova plugin add cordova-plugin-serial
+          
+          # Patch do Serial.java
+          FILE_PATH=$(find . -name "Serial.java" | head -n 1)
+          sed -i 's/PendingIntent.getBroadcast(context, 0, intent, 0)/PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)/g' "$FILE_PATH"
+
+          # CORREÇÃO: Insere o intent-filter dentro da tag <activity> (MainActivity)
+          # A expressão usa sed para procurar o fechamento da tag MainActivity e inserir antes dele
+          sed -i '/android:name="MainActivity"/,/<\/activity>/ s/<\/activity>/<intent-filter><action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" \/><\/intent-filter><\/activity>/' platforms/android/app/src/main/AndroidManifest.xml
+          
+          cordova prepare android
+
+      - name: 📝 Criar Interface Completa
+        run: |
+          cat << 'EOF' > MarauderApp/www/index.html
+          <!DOCTYPE html>
+          <html>
+          <head><meta charset="UTF-8"><style>body { font-family: sans-serif; padding: 12px; background: #111; color: #fff; } button { width: 100%; padding: 14px; margin-bottom: 8px; background: #222; border: 1px solid #444; color: #fff; border-radius: 6px; font-weight: bold; } .btn-connect { background: #004400; border-color: #0f0; margin-bottom: 20px; } .menu-screen { display: none; } #main-menu { display: block; } </style></head>
+          <body>
+              <h1>MARAUDER</h1>
+              <button class="btn-connect" onclick="conectar()">⚡ CONECTAR USB ⚡</button>
+              <div id="main-menu" class="menu-screen">
+                  <button onclick="show('menu-bt')">🔹 1. Bluetooth</button>
+                  <button onclick="show('menu-atk')">💥 2. Comandos de Ataque</button>
+                  <button onclick="show('menu-sel')">📋 3. Seleção</button>
+                  <button onclick="show('menu-sniff')">👁️ 4. Captura</button>
+                  <button onclick="show('menu-mon')">📡 5. Monitoramento</button>
+                  <button onclick="show('menu-gps')">📍 6. GPS</button>
+                  <button onclick="show('menu-sis')">⚙️ 7. Sistema</button>
+              </div>
+              <div id="menu-bt" class="menu-screen"><button onclick="enviar('sniffbt')">Sniff BT</button><button onclick="show('main-menu')">Voltar</button></div>
+              <div id="menu-atk" class="menu-screen"><button onclick="enviar('attack -t beacon')">Beacon</button><button onclick="enviar('stopattack')">🛑 PARAR</button><button onclick="show('main-menu')">Voltar</button></div>
+              <div id="menu-sel" class="menu-screen"><button onclick="enviar('list -a')">Listar APs</button><button onclick="show('main-menu')">Voltar</button></div>
+              <div id="menu-sniff" class="menu-screen"><button onclick="enviar('sniffraw')">Sniff Raw</button><button onclick="show('main-menu')">Voltar</button></div>
+              <div id="menu-mon" class="menu-screen"><button onclick="enviar('scanap')">Escanear</button><button onclick="show('main-menu')">Voltar</button></div>
+              <div id="menu-gps" class="menu-screen"><button onclick="enviar('gpsdata')">GPS</button><button onclick="show('main-menu')">Voltar</button></div>
+              <div id="menu-sis" class="menu-screen"><button onclick="enviar('reboot')">Reiniciar</button><button onclick="show('main-menu')">Voltar</button></div>
+              <script src="cordova.js"></script>
+              <script>
+                  function show(id) { document.querySelectorAll('.menu-screen').forEach(s=>s.style.display='none'); document.getElementById(id).style.display='block'; }
+                  function conectar() { window.serial.requestPermission(() => window.serial.open({baudRate: 115200}, () => alert("Conectado!"), (e) => alert(e)), (e) => alert("Permissão negada")); }
+                  function enviar(c) { if(window.serial) window.serial.write(c + "\n"); }
+              </script>
+          </body>
+          </html>
+          EOF
+
+      - name: 🚀 Build Final
+        run: |
+          cd MarauderApp
+          cordova build android -- --no-daemon
+
+      - name: 📥 Salvar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: App-Marauder-Corrigido
+          path: MarauderApp/platforms/android/app/build/outputs/apk/debug/app-debug.apk
